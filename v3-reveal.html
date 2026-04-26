@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Clemson Reveal Canvas – V3</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #1a0e2e;
+      font-family: Georgia, 'Times New Roman', serif;
+      user-select: none; -webkit-user-select: none;
+    }
+
+    /* ── Stage ── */
+    #stage {
+      position: absolute; inset: 0;
+      display: none; /* shown once image is loaded */
+    }
+    #photo-canvas, #veil-canvas {
+      position: absolute; inset: 0;
+      display: block;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    /* ── Loading screen ── */
+    #loader {
+      position: fixed; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 0;
+      z-index: 100;
+      background: #1a0e2e;
+      background-image:
+        repeating-linear-gradient(0deg,
+          transparent 0px, transparent 40px,
+          rgba(245,102,0,0.04) 40px, rgba(245,102,0,0.04) 41px),
+        repeating-linear-gradient(90deg,
+          transparent 0px, transparent 40px,
+          rgba(245,102,0,0.03) 40px, rgba(245,102,0,0.03) 41px);
+      transition: opacity 0.8s;
+    }
+    #loader.fade-out { opacity: 0; pointer-events: none; }
+
+    .loader-rule {
+      width: 48px; height: 2px;
+      background: #F56600; margin: 18px auto;
+    }
+    .loader-title {
+      color: #F56600; font-size: 1.05rem;
+      font-weight: bold; letter-spacing: 0.18em;
+      text-transform: uppercase; text-align: center;
+    }
+    .loader-sub {
+      color: rgba(239,219,178,0.45); font-size: 0.68rem;
+      letter-spacing: 0.22em; text-transform: uppercase;
+      text-align: center; margin-top: 5px;
+    }
+    .loader-drop {
+      margin-top: 48px;
+      width: 320px; max-width: 90vw;
+      border: 1px dashed rgba(245,102,0,0.35);
+      border-radius: 3px; padding: 40px 32px;
+      text-align: center; transition: border-color 0.2s, background 0.2s;
+    }
+    .loader-drop.drag-over {
+      border-color: rgba(245,102,0,0.8);
+      background: rgba(245,102,0,0.07);
+    }
+    .loader-drop-icon {
+      font-size: 2.2rem; margin-bottom: 14px; opacity: 0.55;
+    }
+    .loader-drop-text {
+      color: rgba(239,219,178,0.5); font-size: 0.82rem;
+      letter-spacing: 0.06em; margin-bottom: 20px;
+      font-style: italic;
+    }
+    .loader-btn {
+      display: inline-block;
+      padding: 9px 22px;
+      background: rgba(245,102,0,0.12);
+      border: 1px solid rgba(245,102,0,0.45);
+      color: #F56600; font-family: Georgia, serif;
+      font-size: 0.72rem; letter-spacing: 0.12em;
+      text-transform: uppercase;
+      border-radius: 2px; cursor: pointer;
+      transition: all 0.2s;
+    }
+    .loader-btn:hover {
+      background: rgba(245,102,0,0.22);
+      border-color: rgba(245,102,0,0.75);
+    }
+    #file-input { display: none; }
+
+    /* ── HUD (shown while painting) ── */
+    #hud {
+      position: fixed; inset: 0;
+      pointer-events: none; z-index: 50;
+    }
+    #hud-top {
+      position: absolute; top: 0; left: 0; right: 0;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 22px;
+    }
+    #wordmark { display: flex; flex-direction: column; gap: 3px; }
+    #wordmark-name {
+      color: rgba(245,102,0,0.9); font-size: 0.9rem; font-weight: bold;
+      letter-spacing: 0.13em; text-transform: uppercase;
+      text-shadow: 0 0 20px rgba(245,102,0,0.5);
+    }
+    #wordmark-sub {
+      color: rgba(239,219,178,0.35); font-size: 0.63rem;
+      letter-spacing: 0.2em; text-transform: uppercase;
+    }
+    #hint {
+      color: rgba(239,219,178,0.45); font-size: 0.78rem;
+      font-style: italic; letter-spacing: 0.05em;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+      transition: opacity 1.2s;
+    }
+    #hint.hidden { opacity: 0; }
+
+    /* Reveal progress arc */
+    #reveal-meter {
+      position: absolute; bottom: 28px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+    }
+    #progress-track {
+      width: 180px; height: 2px;
+      background: rgba(255,255,255,0.1); border-radius: 1px; overflow: hidden;
+    }
+    #progress-fill {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, #F56600, #D2D957);
+      border-radius: 1px; transition: width 0.3s;
+    }
+    #progress-label {
+      color: rgba(239,219,178,0.35); font-size: 0.6rem;
+      letter-spacing: 0.16em; text-transform: uppercase;
+    }
+
+    /* ── Brush size + controls ── */
+    #controls {
+      position: fixed; bottom: 24px; right: 22px;
+      display: flex; flex-direction: column; gap: 8px;
+      align-items: flex-end;
+      z-index: 50; pointer-events: all;
+    }
+    .ctrl-btn {
+      background: rgba(26,14,46,0.75);
+      border: 1px solid rgba(245,102,0,0.25);
+      color: rgba(245,102,0,0.75);
+      font-family: Georgia, serif; font-size: 0.68rem;
+      letter-spacing: 0.12em; text-transform: uppercase;
+      padding: 7px 14px; border-radius: 2px; cursor: pointer;
+      transition: all 0.2s; backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+    .ctrl-btn:hover {
+      background: rgba(245,102,0,0.12);
+      border-color: rgba(245,102,0,0.6); color: #F56600;
+    }
+
+    #size-row {
+      display: flex; align-items: center; gap: 8px;
+    }
+    #size-label {
+      color: rgba(239,219,178,0.3); font-size: 0.6rem;
+      letter-spacing: 0.12em; text-transform: uppercase;
+    }
+    .size-dot {
+      border-radius: 50%; background: rgba(245,102,0,0.5);
+      cursor: pointer; transition: all 0.15s; flex-shrink: 0;
+    }
+    .size-dot:hover, .size-dot.active {
+      background: #F56600;
+      box-shadow: 0 0 10px rgba(245,102,0,0.5);
+    }
+  </style>
+</head>
+<body>
+
+<!-- Loading screen -->
+<div id="loader">
+  <div class="loader-title">Clemson University</div>
+  <div class="loader-sub">Reveal Canvas · V3</div>
+  <div class="loader-rule"></div>
+  <div class="loader-drop" id="drop-zone">
+    <div class="loader-drop-icon">🖼</div>
+    <div class="loader-drop-text">Drop a photo to begin</div>
+    <label class="loader-btn" for="file-input">Choose Image</label>
+    <input id="file-input" type="file" accept="image/*" />
+  </div>
+</div>
+
+<!-- Two-canvas stage -->
+<div id="stage">
+  <canvas id="photo-canvas"></canvas>
+  <canvas id="veil-canvas"></canvas>
+</div>
+
+<!-- HUD -->
+<div id="hud" style="display:none">
+  <div id="hud-top">
+    <div id="wordmark">
+      <div id="wordmark-name">Clemson University</div>
+      <div id="wordmark-sub">Reveal Canvas · V3</div>
+    </div>
+    <div id="hint">drag to reveal</div>
+  </div>
+
+  <div id="reveal-meter">
+    <div id="progress-track"><div id="progress-fill"></div></div>
+    <div id="progress-label">Revealed</div>
+  </div>
+</div>
+
+<!-- Controls -->
+<div id="controls" style="display:none">
+  <div id="size-row">
+    <span id="size-label">Brush</span>
+    <div class="size-dot active" data-r="22" style="width:10px;height:10px"></div>
+    <div class="size-dot"        data-r="40" style="width:16px;height:16px"></div>
+    <div class="size-dot"        data-r="70" style="width:22px;height:22px"></div>
+  </div>
+  <button class="ctrl-btn" id="reset-veil">Reset Veil</button>
+  <button class="ctrl-btn" id="new-image">New Image</button>
+</div>
+
+<script>
+// ─── Palette ──────────────────────────────────────────────────────────────────
+// Bright non-neutral brand colors used for reveal glow halos
+const GLOW_PALETTE = [
+  { r: 245, g: 102, b: 0   }, // Clemson Orange
+  { r: 246, g: 140, b: 61  }, // or200
+  { r: 210, g: 217, b: 87  }, // lime gr300
+  { r: 183, g: 191, b: 16  }, // gr400
+  { r: 61,  g: 135, b: 204 }, // sky blue
+  { r: 0,   g: 94,  b: 184 }, // Blue Ridge
+  { r: 129, g: 99,  b: 166 }, // mid-purple
+  { r: 239, g: 219, b: 178 }, // Parchment
+];
+let glowIdx = 0;
+function nextGlow() {
+  glowIdx = (glowIdx + 1) % GLOW_PALETTE.length;
+  return GLOW_PALETTE[glowIdx];
+}
+
+function rgba(c, a) {
+  return `rgba(${c.r},${c.g},${c.b},${Math.min(1,Math.max(0,a)).toFixed(3)})`;
+}
+
+// ─── Canvas references ────────────────────────────────────────────────────────
+const photoCanvas = document.getElementById('photo-canvas');
+const veilCanvas  = document.getElementById('veil-canvas');
+const pctx = photoCanvas.getContext('2d');
+const vctx = veilCanvas.getContext('2d');
+
+let W = 0, H = 0;
+let loadedImage = null;
+let brushRadius = 22;
+let totalPixels = 0;
+
+// ─── Veil generation — abstract expressionist painting in brand colors ────────
+function generateVeil() {
+  vctx.clearRect(0, 0, W, H);
+
+  // ── 1. Deep Regalia base ──
+  vctx.fillStyle = '#22113a';
+  vctx.fillRect(0, 0, W, H);
+
+  // ── 2. Large atmospheric color washes ──
+  const washes = [
+    { c: { r:245,g:102,b:0 },   n: 5, maxR: 0.55 }, // orange
+    { c: { r:0,  g:94, b:184},  n: 4, maxR: 0.48 }, // blue
+    { c: { r:210,g:217,b:87 },  n: 3, maxR: 0.42 }, // lime
+    { c: { r:82, g:45, b:128 }, n: 4, maxR: 0.50 }, // purple
+    { c: { r:185,g:71, b:0  },  n: 3, maxR: 0.38 }, // brick
+  ];
+  for (const { c, n, maxR } of washes) {
+    for (let i = 0; i < n; i++) {
+      const x = Math.random() * W;
+      const y = Math.random() * H;
+      const r = Math.min(W, H) * maxR * (0.4 + Math.random() * 0.65);
+      const a = 0.22 + Math.random() * 0.30;
+      const g = vctx.createRadialGradient(x, y, r * 0.05, x, y, r);
+      g.addColorStop(0,   rgba(c, a));
+      g.addColorStop(0.5, rgba(c, a * 0.55));
+      g.addColorStop(1,   rgba(c, 0));
+      vctx.fillStyle = g;
+      vctx.beginPath(); vctx.arc(x, y, r, 0, Math.PI * 2); vctx.fill();
+    }
+  }
+
+  // ── 3. Bold gestural knife strokes ──
+  const knifeColors = [
+    { r:245,g:102,b:0 }, { r:246,g:140,b:61 }, { r:210,g:217,b:87 },
+    { r:61, g:135,b:204}, { r:129,g:99, b:166}, { r:185,g:71, b:0  },
+    { r:239,g:219,b:178}
+  ];
+  for (let i = 0; i < 28; i++) {
+    const c    = knifeColors[Math.floor(Math.random() * knifeColors.length)];
+    const x    = Math.random() * W;
+    const y    = Math.random() * H;
+    const ang  = Math.random() * Math.PI;
+    const hl   = 50 + Math.random() * 260;
+    const hw   = 4  + Math.random() * 22;
+    const alph = 0.35 + Math.random() * 0.45;
+    vctx.save();
+    vctx.translate(x, y);
+    vctx.rotate(ang);
+    vctx.fillStyle = rgba(c, alph);
+    vctx.beginPath();
+    vctx.rect(-hl * 0.3, -hw * 0.5, hl, hw);
+    vctx.fill();
+    // Highlight edge
+    vctx.strokeStyle = `rgba(255,255,255,${0.15 + Math.random()*0.15})`;
+    vctx.lineWidth = 1;
+    vctx.beginPath(); vctx.moveTo(-hl*0.3,-hw*0.5+0.5); vctx.lineTo(hl*0.7,-hw*0.5+0.5);
+    vctx.stroke();
+    vctx.restore();
+  }
+
+  // ── 4. Bristle / fan arcs ──
+  for (let pass = 0; pass < 12; pass++) {
+    const c   = knifeColors[Math.floor(Math.random() * knifeColors.length)];
+    const ox  = Math.random() * W;
+    const oy  = Math.random() * H;
+    const ang = Math.random() * Math.PI * 2;
+    const len = 60 + Math.random() * 140;
+    const fanW = 20 + Math.random() * 40;
+    for (let b = 0; b < 14; b++) {
+      const t   = b / 13;
+      const off = (t - 0.5) * fanW;
+      const nx  = Math.cos(ang + Math.PI/2) * off;
+      const ny  = Math.sin(ang + Math.PI/2) * off;
+      const blen = len * (0.6 + Math.random() * 0.4);
+      const center = 1 - (2*t-1)**2;
+      vctx.beginPath();
+      vctx.moveTo(ox + nx, oy + ny);
+      vctx.lineTo(ox + nx + Math.cos(ang)*blen, oy + ny + Math.sin(ang)*blen);
+      vctx.strokeStyle = rgba(c, (0.2 + center * 0.45));
+      vctx.lineWidth   = 0.5 + Math.random() * 1.5;
+      vctx.lineCap = 'round';
+      vctx.stroke();
+    }
+  }
+
+  // ── 5. Fine splatter constellation ──
+  for (let i = 0; i < 320; i++) {
+    const c = knifeColors[Math.floor(Math.random() * knifeColors.length)];
+    vctx.beginPath();
+    vctx.arc(Math.random()*W, Math.random()*H, 0.8 + Math.random()*3.5, 0, Math.PI*2);
+    vctx.fillStyle = rgba(c, 0.3 + Math.random() * 0.55);
+    vctx.fill();
+  }
+
+  // ── 6. Subtle "CLEMSON" ghost text ──
+  const fSize = Math.min(W * 0.09, 72);
+  vctx.save();
+  vctx.globalAlpha = 0.055;
+  vctx.fillStyle   = 'white';
+  vctx.font        = `bold ${fSize}px Georgia, serif`;
+  vctx.letterSpacing = '0.15em';
+  vctx.textAlign   = 'center';
+  vctx.textBaseline = 'middle';
+  vctx.fillText('CLEMSON', W/2, H/2 - fSize * 0.6);
+  vctx.font = `${fSize * 0.38}px Georgia, serif`;
+  vctx.fillText('UNIVERSITY', W/2, H/2 + fSize * 0.05);
+  vctx.restore();
+}
+
+// ─── Draw photo ───────────────────────────────────────────────────────────────
+function drawPhoto() {
+  if (!loadedImage) return;
+  pctx.clearRect(0, 0, W, H);
+
+  const iw = loadedImage.naturalWidth, ih = loadedImage.naturalHeight;
+  const scale = Math.max(W / iw, H / ih);
+  const dw = iw * scale, dh = ih * scale;
+  const dx = (W - dw) / 2, dy = (H - dh) / 2;
+  pctx.drawImage(loadedImage, dx, dy, dw, dh);
+  totalPixels = W * H;
+}
+
+// ─── Reveal brush ─────────────────────────────────────────────────────────────
+function revealAt(x, y, radius, glowColor) {
+  const haloR = radius * 1.5;
+
+  // 1. Glow halo ring (source-atop = only where veil still exists)
+  vctx.globalCompositeOperation = 'source-atop';
+  const glow = vctx.createRadialGradient(x, y, radius * 0.55, x, y, haloR);
+  glow.addColorStop(0,   rgba(glowColor, 0));
+  glow.addColorStop(0.4, rgba(glowColor, 0.65));
+  glow.addColorStop(0.75,rgba(glowColor, 0.35));
+  glow.addColorStop(1,   rgba(glowColor, 0));
+  vctx.fillStyle = glow;
+  vctx.beginPath(); vctx.arc(x, y, haloR, 0, Math.PI * 2); vctx.fill();
+
+  // 2. Erase center — destination-out cuts the veil away
+  vctx.globalCompositeOperation = 'destination-out';
+  const erase = vctx.createRadialGradient(x, y, 0, x, y, radius);
+  erase.addColorStop(0,   'rgba(0,0,0,1)');
+  erase.addColorStop(0.65,'rgba(0,0,0,0.92)');
+  erase.addColorStop(0.85,'rgba(0,0,0,0.5)');
+  erase.addColorStop(1,   'rgba(0,0,0,0)');
+  vctx.fillStyle = erase;
+  vctx.beginPath(); vctx.arc(x, y, radius, 0, Math.PI * 2); vctx.fill();
+
+  vctx.globalCompositeOperation = 'source-over';
+}
+
+// ─── Reveal progress measurement (sampled) ───────────────────────────────────
+let lastProgressCheck = 0;
+function updateProgress() {
+  const now = Date.now();
+  if (now - lastProgressCheck < 500) return;
+  lastProgressCheck = now;
+  const sampleW = Math.floor(W / 4), sampleH = Math.floor(H / 4);
+  if (sampleW < 1 || sampleH < 1) return;
+  const data = vctx.getImageData(0, 0, sampleW, sampleH).data;
+  let transparent = 0;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 30) transparent++;
+  }
+  const pct = Math.round((transparent / (sampleW * sampleH)) * 100);
+  document.getElementById('progress-fill').style.width = Math.min(100, pct) + '%';
+}
+
+// ─── Stroke sessions ──────────────────────────────────────────────────────────
+const sessions = new Map();
+
+class RevealSession {
+  constructor(x, y) {
+    this.glowColor = nextGlow();
+    this.lastPos   = { x, y };
+    this.lastT     = Date.now();
+    document.getElementById('hint').classList.add('hidden');
+    revealAt(x, y, brushRadius, this.glowColor);
+  }
+  move(x, y) {
+    const now   = Date.now();
+    const dt    = Math.max(1, now - this.lastT);
+    const dx    = x - this.lastPos.x;
+    const dy    = y - this.lastPos.y;
+    const d     = Math.sqrt(dx*dx + dy*dy);
+    if (d < 1) return;
+    const speed    = Math.min(1, d / dt * 8);
+    // Slow = full reveal, fast = slightly smaller/softer reveal
+    const r        = brushRadius * (0.75 + (1 - speed) * 0.5);
+    const steps    = Math.max(1, Math.floor(d / (r * 0.45)));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      revealAt(this.lastPos.x + dx*t, this.lastPos.y + dy*t, r, this.glowColor);
+    }
+    this.lastPos = { x, y };
+    this.lastT   = now;
+    updateProgress();
+  }
+}
+
+// ─── Pointer routing ──────────────────────────────────────────────────────────
+veilCanvas.addEventListener('mousedown', e => {
+  if (!loadedImage) return;
+  sessions.set('mouse', new RevealSession(e.clientX, e.clientY));
+});
+veilCanvas.addEventListener('mousemove', e => {
+  sessions.get('mouse')?.move(e.clientX, e.clientY);
+});
+window.addEventListener('mouseup', () => sessions.delete('mouse'));
+
+veilCanvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches)
+    sessions.set(t.identifier, new RevealSession(t.clientX, t.clientY));
+}, { passive: false });
+
+veilCanvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches)
+    sessions.get(t.identifier)?.move(t.clientX, t.clientY);
+}, { passive: false });
+
+veilCanvas.addEventListener('touchend', e => {
+  for (const t of e.changedTouches) sessions.delete(t.identifier);
+});
+
+// ─── Image loading ────────────────────────────────────────────────────────────
+function loadImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    loadedImage = img;
+    URL.revokeObjectURL(url);
+    initStage();
+  };
+  img.src = url;
+}
+
+function initStage() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  photoCanvas.width = veilCanvas.width  = W;
+  photoCanvas.height= veilCanvas.height = H;
+
+  drawPhoto();
+  generateVeil();
+
+  document.getElementById('loader').classList.add('fade-out');
+  setTimeout(() => {
+    document.getElementById('loader').style.display = 'none';
+    document.getElementById('stage').style.display = 'block';
+    document.getElementById('hud').style.display = 'block';
+    document.getElementById('controls').style.display = 'flex';
+  }, 800);
+}
+
+window.addEventListener('resize', () => {
+  if (!loadedImage) return;
+  W = window.innerWidth; H = window.innerHeight;
+  photoCanvas.width = veilCanvas.width  = W;
+  photoCanvas.height= veilCanvas.height = H;
+  drawPhoto();
+  generateVeil();
+});
+
+// File input
+document.getElementById('file-input').addEventListener('change', e => {
+  loadImageFile(e.target.files[0]);
+});
+
+// Drag & drop on loader
+const dropZone = document.getElementById('drop-zone');
+['dragenter','dragover'].forEach(ev => {
+  dropZone.addEventListener(ev, e => {
+    e.preventDefault(); dropZone.classList.add('drag-over');
+  });
+});
+['dragleave','drop'].forEach(ev => {
+  dropZone.addEventListener(ev, e => {
+    e.preventDefault(); dropZone.classList.remove('drag-over');
+  });
+});
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  loadImageFile(e.dataTransfer.files[0]);
+});
+
+// Also allow drop anywhere on body
+document.body.addEventListener('dragover', e => e.preventDefault());
+document.body.addEventListener('drop', e => {
+  e.preventDefault();
+  loadImageFile(e.dataTransfer.files[0]);
+});
+
+// ─── Controls ─────────────────────────────────────────────────────────────────
+document.querySelectorAll('.size-dot').forEach(dot => {
+  dot.addEventListener('click', () => {
+    brushRadius = parseInt(dot.dataset.r);
+    document.querySelectorAll('.size-dot').forEach(d => d.classList.remove('active'));
+    dot.classList.add('active');
+  });
+});
+
+document.getElementById('reset-veil').addEventListener('click', () => {
+  sessions.clear();
+  generateVeil();
+  document.getElementById('progress-fill').style.width = '0%';
+  document.getElementById('hint').classList.remove('hidden');
+});
+
+document.getElementById('new-image').addEventListener('click', () => {
+  sessions.clear();
+  document.getElementById('loader').style.display = 'flex';
+  document.getElementById('loader').classList.remove('fade-out');
+  document.getElementById('stage').style.display = 'none';
+  document.getElementById('hud').style.display = 'none';
+  document.getElementById('controls').style.display = 'none';
+  document.getElementById('progress-fill').style.width = '0%';
+  document.getElementById('hint').classList.remove('hidden');
+  loadedImage = null;
+});
+</script>
+</body>
+</html>
